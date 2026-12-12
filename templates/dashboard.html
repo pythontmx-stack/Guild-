@@ -1663,7 +1663,7 @@ function renderGuildCard(team, accs, logs, statsData){
         else if (st.includes("ERR")) { cls = "err"; lbl = "Error"; }
         const gloryTxt = b.in_guild ? `${bg.toLocaleString()} G` : `0 G`;
         const gloryCls = b.in_guild ? "bg" : "bg pending";
-        return `<div class="gc-bot-tile" title="UID: ${escAttr(b.uid)} | Guild Glory: ${bg} | Matches Done: ${mp}">
+        return `<div class="gc-bot-tile" data-sq="${escAttr(groupId)}" data-uid="${escAttr(b.uid || b.auth_uid || '')}" style="cursor:pointer" title="UID: ${escAttr(b.uid)} | Guild Glory: ${bg} | Matches Done: ${mp}">
             <div class="gc-bot-top"><span class="bn">${esc(b.nickname || b.uid)}</span><span class="dotpill ${cls}"><i></i>${esc(lbl)}</span></div>
             <div class="gc-bot-uid"><span>UID ${esc(b.uid || b.auth_uid || "?")}</span><span class="${b.in_guild ? 'ig' : 'ng'}">${b.in_guild ? "✔ In Guild" : "✖ Not in Guild"}</span></div>
             <div class="gc-bot-btm"><span>Lv.${lv} · ${mp} matches</span><span class="${gloryCls}">${gloryTxt}</span></div>
@@ -1672,6 +1672,8 @@ function renderGuildCard(team, accs, logs, statsData){
     }).join("");
 
     const sqKey = escAttr(groupId);
+    window._gcStore = window._gcStore || {};
+    window._gcStore[sqKey] = { bots: bots, region: region };
     const prevSum = Number((window._prevSquadGlory && window._prevSquadGlory[sqKey]) ?? displaySquadGlory);
     if (!window._prevSquadGlory) window._prevSquadGlory = {};
     window._prevSquadGlory[sqKey] = displaySquadGlory;
@@ -2284,6 +2286,63 @@ setInterval(()=>{
 }, 25000);
 document.addEventListener("visibilitychange", ()=>{
     if(document.visibilityState === "visible") loadBots();
+});
+
+
+/* ---- Bot board click: shows how many bots are in guild / working + each bot's details ---- */
+function _gcBotState(b){
+    const st = String(b.status || "CONNECTING").toUpperCase();
+    if (b.is_paused || st === "PAUSED") return {t:"Paused", c:"#fbbf24", ok:false};
+    if (Number(b.active_matches||0) > 0 || st.includes("IN_MATCH")) return {t:"In Match", c:"#4ade80", ok:true};
+    if (st.includes("SEARCH")) return {t:"Searching", c:"#4ade80", ok:true};
+    if (st.includes("IN_TEAM")) return {t:"In Team", c:"#4ade80", ok:true};
+    if (st.includes("ONLINE")) return {t:"Online", c:"#4ade80", ok:true};
+    if (st.includes("CONNECT") || st.includes("JOIN")) return {t:"Connecting", c:"#fbbf24", ok:false};
+    if (st.includes("OFFLINE")) return {t:"Offline", c:"#f87171", ok:false};
+    if (st.includes("ERR")) return {t:"Error", c:"#f87171", ok:false};
+    return {t:st, c:"#9aa7bd", ok:false};
+}
+function openBotBoard(sq, uid){
+    const s = window._gcStore && window._gcStore[sq];
+    if(!s || !s.bots || !s.bots.length) return;
+    const bots = s.bots.slice().sort((a,b)=> (String(b.uid||b.auth_uid)===String(uid)) - (String(a.uid||a.auth_uid)===String(uid)));
+    const total = bots.length;
+    const inGuild = bots.filter(b => b.in_guild).length;
+    const working = bots.filter(b => _gcBotState(b).ok).length;
+    const earned = bots.reduce((n,b)=> n + Number(b.gained_glory||0), 0);
+    const matches = bots.reduce((n,b)=> n + Number(b.matches_played||0), 0);
+    const kpi = (k,v,c)=>`<div style="flex:1;min-width:30%;padding:9px 8px;border-radius:10px;background:rgba(255,255,255,.05);text-align:center"><div style="font:700 15px JetBrains Mono,monospace;color:${c||"#fff"}">${v}</div><div style="font:600 9.5px JetBrains Mono,monospace;color:#8494b0;margin-top:3px">${k}</div></div>`;
+    let html = `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">`
+        + kpi("In Guild", inGuild + "/" + total, inGuild===total ? "#4ade80" : (inGuild? "#fbbf24" : "#f87171"))
+        + kpi("Working", working + "/" + total, working? "#4ade80" : "#f87171")
+        + kpi("Matches", matches.toLocaleString())
+        + kpi("Glory Earned", "+" + earned.toLocaleString(), "#70b3ff")
+        + `</div>`;
+    html += bots.map(b => {
+        const stt = _gcBotState(b);
+        const isSel = String(b.uid||b.auth_uid) === String(uid);
+        const row = (k,v)=>`<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0;font:600 11px JetBrains Mono,monospace"><span style="color:#8494b0">${k}</span><span style="color:#fff;text-align:right;word-break:break-all">${v}</span></div>`;
+        return `<div style="padding:10px 12px;margin-bottom:8px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid ${isSel?"#3381ff":"rgba(255,255,255,.08)"}">`
+            + row("Name", esc(b.nickname || "-"))
+            + row("UID", esc(b.uid || b.auth_uid || "?"))
+            + row("Status", `<b style="color:${stt.c}">${esc(stt.t)}</b>`)
+            + row("Guild", b.in_guild ? `<b style="color:#4ade80">&#10004; Joined</b>` : `<b style="color:#f87171">&#10006; Not joined</b>`)
+            + row("Guild Glory", Number(b.clan_glory||0).toLocaleString())
+            + row("Glory Earned", "+" + Number(b.gained_glory||0).toLocaleString())
+            + row("Matches Done", Number(b.matches_played||0).toLocaleString())
+            + row("Live Matches", Number(b.active_matches||0))
+            + `</div>`;
+    }).join("");
+    document.getElementById("details-body").innerHTML = html;
+    document.getElementById("details-modal").classList.add("active");
+}
+document.addEventListener("pointerdown", (e)=>{
+    if(e.target.closest && e.target.closest(".guild-card")) _touchScrollUntil = Date.now() + 1500;   // pause auto-refresh so the tap is never lost
+}, true);
+document.addEventListener("click", (e)=>{
+    const tile = e.target.closest && e.target.closest(".gc-bot-tile");
+    if(!tile) return;
+    openBotBoard(tile.getAttribute("data-sq"), tile.getAttribute("data-uid"));
 });
 
 loadMe().then(()=>{ loadBots(); checkNotices(); });
